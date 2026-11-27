@@ -20,20 +20,24 @@ This module provides an STT implementation that uses the Voxket.ai API.
 from __future__ import annotations
 
 import os
+import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 
 import httpx2 as httpx
 
 import voxketai
-from livekit.agents import inference, stt, utils, vad
-from livekit.agents.types import NOT_GIVEN, NotGivenOr
+from livekit import rtc
+from livekit.agents import inference, stt, utils, vad,LanguageCode, APIConnectionError
+from livekit.agents.types import NOT_GIVEN, NotGivenOr, APIConnectOptions
 from livekit.agents.utils import is_given
 from voxketai.resources.realtime import AsyncRealtimeConnection
 
 from .log import logger
 from .models import STTLanguages, STTModels
 
+SAMPLE_RATE = 24000
+NUM_CHANNELS = 1
 _max_session_duration = 10 * 60
 
 
@@ -84,7 +88,7 @@ class STT(stt.STT):
         )
         self._client = client or voxketai.AsyncVoxketAI(
             max_retries=0,
-            api_key=api_key,
+            api_key=self._api_key,
             http_client=httpx.AsyncClient(
                 timeout=httpx.Timeout(connect=15.0, read=5.0, write=5.0, pool=5.0),
                 follow_redirects=True,
@@ -131,3 +135,104 @@ class STT(stt.STT):
 
     async def aclose(self) -> None:
         await self._pool.aclose()
+
+class SpeechStream(stt.SpeechStream):
+    def __init__(
+        self,
+        *,
+        stt: STT,
+        conn_options: APIConnectOptions,
+        pool: utils.ConnectionPool[AsyncRealtimeConnection],
+        opts: _STTOptions,
+        vad_instance: vad.VAD|None = None
+    ) -> None:
+        super().__init__(stt=stt,conn_options=conn_options,sample_rate=SAMPLE_RATE)
+        self._pool = pool
+        self._opts = opts
+        self._stt:STT = stt
+        self._language = LanguageCode(opts.language)
+        self._request_id = ""
+        self._config_lock = asyncio.Lock()
+        self._reconnect_event = asyncio.Event()
+        self._ws: AsyncRealtimeConnection | None = None
+        self._update_task: asyncio.Task[None] | None = None
+        self._speaking = False
+        self._vad = vad_instance
+        self._audio_duration_by_ws: dict[AsyncRealtimeConnection, float] = {}
+    async def aclose(self) -> None:
+        if self._update_task is not None:
+            await utils.aio.gracefully_cancel(self._update_task)
+        await super().aclose()
+    
+    @utils.log_exceptions(logger=logger)
+    async def _run(self) -> None:
+        closing_ws = False
+        connection_audio_offset = 0.0
+        @utils.log_exceptions(logger = logger)
+        async def send_task(
+            ws: AsyncRealtimeConnection,
+            vad_stream: vad.VADStream | None
+        ) -> None:
+            nonlocal closing_ws
+            audio_bstream = utils.audio.AudioByteStream(
+                sample_rate=SAMPLE_RATE,
+                num_channels=NUM_CHANNELS,
+                samples_per_channel=SAMPLE_RATE//20
+            )
+            try:
+                async for data in self._input_ch:
+                    frames: list[rtc.AudioFrame] = []
+                    if isinstance(data,rtc.AudioFrame):
+                        if vad_stream is not None:
+                            vad_stream.push_frame(data)
+                        frames.extend(audio_bstream.write(data.data.tobytes()))
+                    elif isinstance(data, self._FlushSentinel):
+                        frames.extend(audio_bstream.flush())
+                    for frame in frames:
+                        await ws.send_audio(frame.data.tobytes())
+                        self._audio_duration_by_ws[ws] = (
+                            self._audio_duration_by_ws.get(ws,0.0)+frame.duration
+                        )
+            except (ConnectionError, OSError) as e:
+                if closing_ws:
+                    return
+                raise APIConnectionError(
+                    "VoxketAI Realtime STT connection closed unexpectedly"
+                    
+                ) from e
+            finally:
+                if vad_stream is not None:
+                    vad_stream.end_input()
+                closing_ws = True
+    def _start_speaking(self) -> None:
+        if self._speaking:
+            return
+        self._speaking = True
+        self._event_ch.send_nowait(
+            stt.SpeechEvent(type=stt.SpeechEventType.START_OF_SPEECH)
+        )
+    def _stop_speaking(
+        self,
+        *,
+        end_time: float = 0.0,
+        speech_end_time: float|None = None
+    ) -> None:
+        if not self._speaking:
+            return
+        self._speaking = False
+        self._event_ch.send_nowait(
+            stt.SpeechEvent(
+                type=stt.SpeechEventType.END_OF_SPEECH,
+                speech_end_time=speech_end_time,
+                alternatives=[
+                    stt.SpeechData(
+                        language=LanguageCode(""),
+                        text="",
+                        end_time=end_time+self.start_time_offset
+                    )
+                ]
+                if end_time>0
+                else [],
+            )
+        )
+        
