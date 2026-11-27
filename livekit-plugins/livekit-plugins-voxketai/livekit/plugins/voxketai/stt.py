@@ -25,6 +25,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass
 
 import httpx2 as httpx
+import time
 
 import voxketai
 from livekit import rtc
@@ -32,13 +33,19 @@ from livekit.agents import APIConnectionError, LanguageCode, inference, stt, uti
 from livekit.agents.types import NOT_GIVEN, APIConnectOptions, NotGivenOr
 from livekit.agents.utils import is_given
 from voxketai.resources.realtime import AsyncRealtimeConnection
-
+from voxketai.types.realtime import (
+    RealtimeErrorEvent,
+    ConversationItemInputAudioTranscriptionDeltaEvent,
+    ConversationItemInputAudioTranscriptionCompletedEvent,
+    InputAudioBufferCommittedEvent
+)
 from .log import logger
 from .models import STTLanguages, STTModels
 
 SAMPLE_RATE = 24000
 NUM_CHANNELS = 1
 _max_session_duration = 10 * 60
+_delta_transcript_interval = 0.5
 
 
 @dataclass
@@ -203,6 +210,99 @@ class SpeechStream(stt.SpeechStream):
                 if vad_stream is not None:
                     vad_stream.end_input()
                 closing_ws = True
+        @utils.log_exceptions(logger=logger)
+        async def vad_task(ws: AsyncRealtimeConnection,vad_stream:vad.VADStream) -> None:
+            try:
+                async for ev in vad_stream:
+                    if ev.type == vad.VADEventType.START_OF_SPEECH:
+                        self._start_speaking()
+                    elif ev.type == vad.VADEventType.END_OF_SPEECH:
+                        speech_end_time = None
+                        if (input_started_at := self._input_ch.input_started_at) is not None:
+                            speech_end_time = (
+                                input_started_at+self.start_time_offset+ev.timestamp-ev.silence_duration
+                            )
+                        self._stop_speaking(speech_end_time=speech_end_time)
+                        await ws.commit()
+            except (ConnectionError,OSError) as e:
+                if closing_ws:
+                    return
+                raise APIConnectionError(
+                    "VoxketAI Realtime STT connection closed unexpectedly"
+                ) from e
+            finally:
+                await vad_stream.aclose()
+        @utils.log_exceptions(logger=logger)
+        async def recv_task(ws: AsyncRealtimeConnection) -> None:
+            nonlocal closing_ws
+            connected_at = time.monotonic()
+            current_text = ""
+            current_item_id = ""
+            last_interim_at = 0.0
+            monitor = utils.aio.WebSocketMonitor(
+                ws,liveness_timeout=self._conn_options.liveness_timeout
+            )
+            while True:
+                event = await monitor.receive()
+                if isinstance(event, RealtimeErrorEvent):
+                    logger.error(
+                        "Voxket realtime error: %s (code=%s)",
+                        event.error.message,
+                        event.error.code,
+                    )
+                    continue
+                elif isinstance(event,ConversationItemInputAudioTranscriptionDeltaEvent):
+                    if event.item_id:
+                        current_item_id = event.item_id
+                    if event.delta:
+                        current_text += event.delta
+                        if time.time()-last_interim_at>_delta_transcript_interval:
+                            self._event_ch.send_nowait(
+                                stt.SpeechEvent(
+                                    type=stt.SpeechEventType.INTERIM_TRANSCRIPT,
+                                    request_id=current_item_id,
+                                    alternatives=[
+                                        stt.SpeechData(
+                                            text=current_text,
+                                            language=self._language
+                                        )
+                                    ]
+                                )
+                            )
+                            last_interim_at = time.monotonic()
+                elif isinstance(event,ConversationItemInputAudioTranscriptionCompletedEvent):
+                    transcript = event.transcript
+                    item_id = event.item_id
+                    if transcript:
+                        self._event_ch.send_nowait(
+                            stt.SpeechEvent(
+                                type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+                                request_id = item_id,
+                                alternatives=[
+                                    stt.SpeechData(
+                                        text=transcript,
+                                        language=self._language
+                                    )
+                                ]
+                            )
+                        )
+                    current_text = ""
+                    current_item_id = ""
+                    now = time.monotonic()
+                    if now - connected_at>_max_session_duration:
+                        logger.info("Resetting Voxket realtime STT session due to timeout")
+                        self._pool.remove(ws)
+                        self._reconnect_event.set()
+                        return
+                if isinstance(
+                    event,
+                    (
+                        ConversationItemInputAudioTranscriptionDeltaEvent,
+                        ConversationItemInputAudioTranscriptionCompletedEvent,
+                        InputAudioBufferCommittedEvent,
+                    ),
+                ):
+                    self._mark_provider_progress()
 
     def _start_speaking(self) -> None:
         if self._speaking:
