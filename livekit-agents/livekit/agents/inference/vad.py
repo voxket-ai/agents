@@ -218,7 +218,6 @@ class _VADStream(vad.VADStream):
 
     @utils.log_exceptions(logger=logger)
     async def _main_task(self) -> None:
-
         # "pub_" means public, these values are exposed to the users through events
         pub_speaking = False
         pub_speech_duration = 0.0

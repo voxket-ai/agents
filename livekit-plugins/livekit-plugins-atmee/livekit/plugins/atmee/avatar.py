@@ -268,7 +268,6 @@ class AvatarSession(BaseAvatarSession[Literal["avatar_disconnected"]]):
         livekit_api_key: NotGivenOr[str],
         livekit_api_secret: NotGivenOr[str],
     ) -> None:
-
         livekit_url = livekit_url or (os.getenv("LIVEKIT_URL") or NOT_GIVEN)
         livekit_api_key = livekit_api_key or (os.getenv("LIVEKIT_API_KEY") or NOT_GIVEN)
         livekit_api_secret = livekit_api_secret or (os.getenv("LIVEKIT_API_SECRET") or NOT_GIVEN)

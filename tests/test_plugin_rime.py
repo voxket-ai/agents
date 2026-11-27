@@ -5889,7 +5889,6 @@ class TestRealtime:
     async def test_segment_overflow_recovers_only_after_old_callbacks_drain(
         self, application_segments
     ):
-
         async with peer_model() as (peer, model, _):
             sink = ControlledOutput()
             wrapper = model._wrap_audio_output(sink)

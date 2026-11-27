@@ -558,7 +558,6 @@ class AMD(EventEmitter[Literal["amd_prediction", "amd_completed", "amd_menu_obse
             self._resources.stt.push_audio(frame)
 
     async def _setup_listening(self) -> None:
-
         def _start_listening() -> None:
             if self.lifecycle is not AMDLifecycle.PENDING:
                 return

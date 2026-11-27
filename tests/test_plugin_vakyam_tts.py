@@ -196,7 +196,6 @@ async def test_connection_pool_exclusively_checks_out_websockets(
 
 
 async def test_websocket_receive_timeout_resets_active_state() -> None:
-
     class StalledWS:
         async def send(self, data: str) -> None:
             return None
@@ -254,7 +253,6 @@ async def test_websocket_connect_does_not_require_asyncio_timeout(
 async def test_keepalive_failure_does_not_log_websocket_exception_details(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-
     class FailedSession:
         connected = True
 
@@ -387,7 +385,6 @@ async def test_barge_in_drains_and_reuses_websocket(monkeypatch: pytest.MonkeyPa
 
 
 async def test_http_stream_accepts_octet_stream_and_uses_read_timeout() -> None:
-
     class FakeContent:
         async def iter_chunks(self):
             yield b"\0" * 2400, True
@@ -427,7 +424,6 @@ async def test_http_stream_accepts_octet_stream_and_uses_read_timeout() -> None:
 
 
 async def test_http_stream_rejects_non_audio_success_response() -> None:
-
     class FakeContent:
         async def iter_chunks(self):
             if False:

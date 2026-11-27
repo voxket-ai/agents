@@ -26,7 +26,6 @@ def published() -> dict:
 
 @pytest.fixture
 def agent(published: dict) -> CardServices:
-
     async def publish(key, value):
         published.setdefault(f"{key}_history", []).append(value)
         published[key] = value

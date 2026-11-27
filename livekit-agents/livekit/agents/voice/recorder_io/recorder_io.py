@@ -250,7 +250,6 @@ class RecorderIO:
             self._started = False
 
     def record_input(self, audio_input: io.AudioInput) -> RecorderAudioInput:
-
         def on_frame(started_at: float, frame: rtc.AudioFrame) -> None:
             # a contiguous stream, so what has arrived is exactly what is settled
             self._input_settled = started_at + frame.duration
@@ -262,7 +261,6 @@ class RecorderIO:
         return self._in_record
 
     def record_output(self, audio_output: io.AudioOutput) -> RecorderAudioOutput:
-
         def on_played(started_at: float, frame: rtc.AudioFrame) -> None:
             self._put(_Captured(channel=1, started_at=started_at, frame=frame))
 

@@ -39,7 +39,6 @@ _IMAGE_BYTES = b"fake image bytes"
     ],
 )
 def test_aws_image_content_uses_serialized_image_format(mime_type: str, expected_format: str):
-
     encoded = base64.b64encode(_IMAGE_BYTES).decode("utf-8")
     chat_ctx = ChatContext.empty()
     chat_ctx.add_message(
@@ -55,7 +54,6 @@ def test_aws_image_content_uses_serialized_image_format(mime_type: str, expected
 
 
 def test_aws_image_content_rejects_external_urls():
-
     chat_ctx = ChatContext.empty()
     chat_ctx.add_message(
         role="user",
@@ -255,7 +253,6 @@ def test_empty_mid_conversation_system_messages_are_dropped():
 
 
 def test_chat_ctx_can_be_serialized_and_deserialized_with_defaults():
-
     items = [
         AgentHandoff(new_agent_id="default_agent", old_agent_id=None),
         ChatMessage(role="user", content=["Hello, world!"]),
@@ -266,7 +263,6 @@ def test_chat_ctx_can_be_serialized_and_deserialized_with_defaults():
 
 
 def test_mistralai_format_injects_trailing_user_message_after_assistant():
-
     chat_ctx = ChatContext.empty()
     chat_ctx.add_message(role="user", content="Hello")
     chat_ctx.add_message(role="assistant", content="Hi there")
@@ -281,7 +277,6 @@ def test_mistralai_format_injects_trailing_user_message_after_assistant():
 
 
 def test_mistralai_format_can_skip_trailing_user_message_injection():
-
     chat_ctx = ChatContext.empty()
     chat_ctx.add_message(role="assistant", content="Hi there")
 
@@ -347,7 +342,6 @@ def _build_conversation_ctx() -> ChatContext:
 
 @pytest.mark.asyncio
 async def test_summarize_head_tail_split_basic():
-
     ctx = ChatContext()
     ctx.add_message(role="system", content="System prompt.")
     ctx.add_message(role="user", content="msg1")
@@ -463,7 +457,6 @@ async def test_summarize_keep_last_turns_zero():
 
 @pytest.mark.asyncio
 async def test_summarize_preserves_structural_items():
-
     ctx = ChatContext()
     ctx.add_message(role="system", content="System prompt.")
     ctx.add_message(role="user", content="Hello.")
@@ -490,7 +483,6 @@ async def test_summarize_preserves_structural_items():
 
 @pytest.mark.asyncio
 async def test_summarize_skips_when_not_enough_messages():
-
     ctx = ChatContext()
     ctx.add_message(role="system", content="System prompt.")
     ctx.add_message(role="user", content="Hello.")

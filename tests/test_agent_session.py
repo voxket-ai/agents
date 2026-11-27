@@ -2254,7 +2254,6 @@ async def test_deprecated_preemptive_generation_kwarg(
 async def test_interrupt_during_on_user_turn_completed(
     preemptive_generation: bool, on_user_turn_completed_delay: float
 ) -> None:
-
     actions = FakeActions()
     actions.add_user_speech(0.5, 2.0, "Tell me a story", stt_delay=0.2)
     actions.add_llm("Here is a story for you...", ttft=0.1, duration=0.3)

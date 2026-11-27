@@ -4062,12 +4062,14 @@ requires-dist = [
 name = "livekit-plugins-voxketai"
 source = { editable = "livekit-plugins/livekit-plugins-voxketai" }
 dependencies = [
+    { name = "httpx2" },
     { name = "livekit-agents", extra = ["codecs"] },
     { name = "voxketai" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx2", specifier = ">=2.16.2" },
     { name = "livekit-agents", extras = ["codecs"], editable = "livekit-agents" },
     { name = "voxketai", editable = "/Volumes/Astra/my-build-space/Voxket/voxket-plugins/voxket-sdk-python" },
 ]
