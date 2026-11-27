@@ -24,13 +24,13 @@ import os
 import time
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-
+import weakref
 import httpx2 as httpx
-
+import dataclasses
 import voxketai
 from livekit import rtc
 from livekit.agents import APIConnectionError, LanguageCode, inference, stt, utils, vad
-from livekit.agents.types import NOT_GIVEN, APIConnectOptions, NotGivenOr
+from livekit.agents.types import NOT_GIVEN, APIConnectOptions, NotGivenOr, DEFAULT_API_CONNECT_OPTIONS
 from livekit.agents.utils import is_given
 from voxketai.exceptions import RealtimeSessionClosed
 from voxketai.resources.realtime import AsyncRealtimeConnection
@@ -109,7 +109,7 @@ class STT(stt.STT):
             ),
         )
         self._connection_stacks: dict[AsyncRealtimeConnection, AsyncExitStack] = {}
-
+        self._streams = weakref.WeakSet[SpeechStream]()
         self._pool = utils.ConnectionPool[AsyncRealtimeConnection](
             max_session_duration=_max_session_duration,
             connect_cb=self._connect_ws,
@@ -145,6 +145,63 @@ class STT(stt.STT):
     async def aclose(self) -> None:
         await self._pool.aclose()
 
+    def update_options(
+        self,
+        *,
+        model: NotGivenOr[STTModels] = NOT_GIVEN,
+        language: NotGivenOr[str] = NOT_GIVEN,
+        detect_language: NotGivenOr[bool] = NOT_GIVEN,
+        temperature: NotGivenOr[float] = NOT_GIVEN,
+    ) -> None:
+        resolved_model = model if is_given(model) else self._opts.model
+        resolved_language = language if is_given(language) else self._opts.language
+        resolved_detect_language = (
+            detect_language if is_given(detect_language) else self._opts.detect_language
+        )
+
+        if is_given(temperature):
+            logger.warning(
+                "temperature is not supported for realtime transcriptions; ignoring it"
+            )
+
+        if not resolved_detect_language and not resolved_language:
+            raise ValueError("language must be provided when detect_language=False")
+
+        config_changed = (
+            resolved_model != self._opts.model
+            or resolved_language != self._opts.language
+            or resolved_detect_language != self._opts.detect_language
+        )
+
+        self._opts = dataclasses.replace(
+            self._opts,
+            model=resolved_model,
+            language=resolved_language,
+            detect_language=resolved_detect_language,
+            temperature=NOT_GIVEN,
+        )
+
+        if config_changed:
+            self._pool.invalidate()
+    def stream(
+        self,
+        *,
+        language: NotGivenOr[str] = NOT_GIVEN,
+        conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS
+    ) -> SpeechStream:
+        opts = dataclasses.replace(self._opts)
+        if is_given(language):
+            opts.language = language
+            opts.detect_language = False
+        stream = SpeechStream(
+            stt = self,
+            pool = self._pool,
+            conn_options=conn_options,
+            opts = opts,
+            vad_instance=self._vad
+        )
+        self._streams.add(stream)
+        return stream
 
 class SpeechStream(stt.SpeechStream):
     def __init__(
@@ -239,7 +296,7 @@ class SpeechStream(stt.SpeechStream):
             finally:
                 if vad_stream is not None:
                     vad_stream.end_input()
-                closing_ws = True
+            closing_ws = True
 
         @utils.log_exceptions(logger=logger)
         async def vad_task(ws: AsyncRealtimeConnection, vad_stream: vad.VADStream) -> None:
@@ -292,7 +349,8 @@ class SpeechStream(stt.SpeechStream):
                             current_item_id = event.item_id
                         if event.delta:
                             current_text += event.delta
-                            if time.time() - last_interim_at > _delta_transcript_interval:
+                            now = time.monotonic()
+                            if now - last_interim_at > _delta_transcript_interval:
                                 self._event_ch.send_nowait(
                                     stt.SpeechEvent(
                                         type=stt.SpeechEventType.INTERIM_TRANSCRIPT,
@@ -347,9 +405,12 @@ class SpeechStream(stt.SpeechStream):
             closing_ws = False
             self._stop_speaking()
             async with self._pool.connection(timeout=self._conn_options.timeout) as ws:
-                if self._pool.last_connection_reused and not self._opts.language:
-                    self._pool.remove(ws)
-                    continue
+                if self._pool.last_connection_reused:
+                    async with self._config_lock:
+                        await ws.update_session(
+                            model=self._opts.model,
+                            language=None if self._opts.detect_language else self._opts.language,
+                        )
                 self._report_connection_acquired(
                     self._pool.last_acquire_time, self._pool.last_connection_reused
                 )
