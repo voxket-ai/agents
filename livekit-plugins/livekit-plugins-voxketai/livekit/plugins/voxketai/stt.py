@@ -20,17 +20,24 @@ This module provides an STT implementation that uses the Voxket.ai API.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 import time
+import weakref
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-import weakref
+
 import httpx2 as httpx
-import dataclasses
+
 import voxketai
 from livekit import rtc
 from livekit.agents import APIConnectionError, LanguageCode, inference, stt, utils, vad
-from livekit.agents.types import NOT_GIVEN, APIConnectOptions, NotGivenOr, DEFAULT_API_CONNECT_OPTIONS
+from livekit.agents.types import (
+    DEFAULT_API_CONNECT_OPTIONS,
+    NOT_GIVEN,
+    APIConnectOptions,
+    NotGivenOr,
+)
 from livekit.agents.utils import is_given
 from voxketai.exceptions import RealtimeSessionClosed
 from voxketai.resources.realtime import AsyncRealtimeConnection
@@ -160,9 +167,7 @@ class STT(stt.STT):
         )
 
         if is_given(temperature):
-            logger.warning(
-                "temperature is not supported for realtime transcriptions; ignoring it"
-            )
+            logger.warning("temperature is not supported for realtime transcriptions; ignoring it")
 
         if not resolved_detect_language and not resolved_language:
             raise ValueError("language must be provided when detect_language=False")
@@ -183,25 +188,23 @@ class STT(stt.STT):
 
         if config_changed:
             self._pool.invalidate()
+
     def stream(
         self,
         *,
         language: NotGivenOr[str] = NOT_GIVEN,
-        conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS
+        conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
     ) -> SpeechStream:
         opts = dataclasses.replace(self._opts)
         if is_given(language):
             opts.language = language
             opts.detect_language = False
         stream = SpeechStream(
-            stt = self,
-            pool = self._pool,
-            conn_options=conn_options,
-            opts = opts,
-            vad_instance=self._vad
+            stt=self, pool=self._pool, conn_options=conn_options, opts=opts, vad_instance=self._vad
         )
         self._streams.add(stream)
         return stream
+
 
 class SpeechStream(stt.SpeechStream):
     def __init__(
